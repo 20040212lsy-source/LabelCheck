@@ -1,0 +1,67 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>LabelCheck · 标注抽检</title>
+<style>
+*{box-sizing:border-box}body{margin:5vh auto;padding:0 5%;max-width:1060px;background:#f3f6f6;color:#14343a;font:16px/1.65 system-ui}header,section{padding:24px;border-radius:16px;margin-bottom:18px;background:white}header{background:#103941;color:white}small{color:#8de6cf;letter-spacing:2px}h1,h2,p{margin:5px 0 12px}textarea{width:100%;padding:14px;border:1px solid #bbcacc;background:#f8fbfc;border-radius:8px;font:15px/1.6 monospace;tab-size:12}button,input{font:inherit;padding:7px 14px;border-radius:8px;border:1px solid #acc7c3;background:white;color:inherit;margin:6px 5px 6px 0}button{cursor:pointer}button:first-of-type{background:#006957;color:white}input{width:95px}section{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:10px;border-bottom:1px solid #e2ebeb}td:first-child,th:first-child{text-align:left}strong{color:#00735f;font-size:23px}.warn,#error{color:#aa410f}progress{accent-color:#00816b;width:85px;margin-right:8px}footer{color:#536e72;font-size:14px}
+</style>
+<header><small>LABELCHECK　/　0.1　 ·　 离线版</small><h1>标注抽检看板</h1>按人员汇总抽检结果，找出需要复核的记录。数据仅在当前页面处理。</header>
+<section><h2>粘贴 Excel 数据</h2><p>按人员代号、抽检数、不合格数的顺序复制三列，不含表头。同一人员可分多行，批次请勿重复。也支持简单逗号分隔。</p>
+<textarea rows="6" id="data" aria-label="抽检数据" placeholder="人员代号　抽检数　不合格数"></textarea>
+<label>合格率目标 <input type="number" id="goal" value="95" min="0" max="100" step="0.01">%</label>
+<button id="run">计算结果</button><button id="demo">载入示例</button><button id="clear">清空</button>
+<div role="alert" id="error"></div></section>
+<section id="result" hidden><h2 id="title"></h2><div id="stats"></div>
+<table><thead><tr><th>人员代号</th><th>抽检</th><th>不合格</th><th>合格率</th><th>达标还需修正</th></tr></thead><tbody></tbody></table>
+<p>按合格率从低到高排列。修正数按抽检总数不变、修正后复核通过计算。小样本请结合具体任务判断。</p>
+<button id="save">导出汇总 CSV</button></section>
+<footer>整体合格率 =（总抽检数 − 总不合格数）÷ 总抽检数。仅统计已抽检数据。每件最多计一次不合格。请使用脱敏代号。</footer>
+<script>
+const $=id=>document.getElementById(id)
+const sample='A01\t100\t3\nB02\t80\t8\nA01\t50\t3\nC03\t20\t1'
+let output=[]
+function reset(){ $('result').hidden=true;$('error').textContent='';output=[] }
+function calculate(){
+ reset()
+ const goal=$('goal')
+ if(!goal.value||!goal.checkValidity())return $('error').textContent='目标请输入 0 到 100，最多两位小数。'
+ const target=Math.round(+goal.value*100), people=new Map()
+ let total=0,bad=0
+ for(const [i,line] of $('data').value.split(/\r?\n/).entries()){
+ if(!line.trim())continue
+ const parts=line.split(/[\t,，]/).map(x=>x.trim()),[id,n,f]=parts
+ if(parts.length!==3||!id||!/^\d+$/.test(n)||!/^\d+$/.test(f)||+n<1||+f>+n||total+(+n)>1e10)
+ return $('error').textContent='请检查第 '+(i+1)+' 行。需要人员代号、正整数抽检数和不超过抽检数的非负整数不合格数，总量上限为 100 亿。'
+ let row=people.get(id)||{id,n:0,f:0}
+ row.n+=+n;row.f+=+f;people.set(id,row);total+=+n;bad+=+f
+ }
+ if(!total)return $('error').textContent='请先粘贴数据或载入示例。'
+ const pct=(n,f)=>((n-f)*100/n).toFixed(2)+'%'
+ const body=document.querySelector('tbody');body.replaceChildren()
+ output=[['人员代号','抽检数','不合格数','合格率','达标还需修正数']]
+ let count=0
+ for(const {id,n,f} of [...people.values()].sort((a,b)=>b.f/b.n-a.f/a.n)){
+ const fix=Math.max(0,Math.ceil(n*target/10000)-(n-f))
+ if(fix)count++
+ const values=[id,n,f,pct(n,f),fix],tr=body.insertRow()
+ output.push(values)
+ values.forEach((v,i)=>{const cell=tr.insertCell();cell.textContent=v
+ if(i===3){const bar=document.createElement('progress');bar.max=n;bar.value=n-f;cell.prepend(bar)}
+ if(fix&&i>=3)cell.className='warn'})
+ }
+ $('title').textContent=($('data').value===sample?'示例数据 · ':'')+'抽检汇总'
+ $('stats').textContent=people.size+' 人　抽检 '+total+' 件　不合格 '+bad+' 件　低于目标 '+count+' 人　整体合格率 '
+ const rate=document.createElement('strong');rate.textContent=pct(total,bad);$('stats').append(rate)
+ $('result').hidden=false
+}
+$('save').onclick=()=>{
+ const quote=v=>'"'+String(v).replace(/^[=+@\-＝＋＠－]/,"'$&").replaceAll('"','""')+'"'
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+output.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ a.download='LabelCheck-'+$('goal').value+'pct.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('data').oninput=$('goal').oninput=reset
+$('clear').onclick=()=>{reset();$('data').value=''}
+$('run').onclick=calculate
+$('demo').onclick=()=>{if($('data').value.trim()&&$('data').value!==sample&&!confirm('用示例覆盖当前输入？'))return;$('data').value=sample;calculate()}
+$('demo').click()
+</script></html>
